@@ -189,6 +189,10 @@ HOOK=/etc/kernel/postinst.d/zz-update-boot
 NAMES="viola_ce.bin viola_me.bin viola_mec.bin viola_mec2.bin viola_pfp.bin viola_rlc.bin viola_sdma.bin viola_sdma1.bin"
 KVER=$(uname -r)
 INITRD=/boot/initrd.img-$KVER
+# OS distribution identifier
+ID=""
+
+source /etc/os-release || true
 
 log() { echo "ps5-stage-gpu-firmware: $*"; }
 
@@ -233,6 +237,16 @@ fi
 if ! modinfo -k "$KVER" -F firmware amdgpu 2>/dev/null | grep -qx 'amdgpu/viola_ce.bin'; then
     log "amdgpu of $KVER does not load Viola firmware, not staging"
     exit 0
+fi
+
+# Find the right destination folder; alpine firmware
+# lives at /lib/firmware instead.
+if [ ! -d $DST ]; then
+    DST=/lib/firmware/amdgpu
+    if [ ! -d $DST ]; then
+        log "Unknown firmware destination directory"
+        exit 1
+    fi
 fi
 
 # What the last successful run deployed: kernel and firmware checksums.
@@ -297,7 +311,14 @@ if [ -z "$copied" ] || [ ! -f "$INITRD" ] || [ "$(viola_in_initrd)" -ne 8 ]; the
             ;;
         # mkinitcpio may warn about missing optional modules; the check below decides
         lsinitcpio) mkinitcpio -k "$KVER" -g "$INITRD" || true ;;
-        lsinitrd) dracut --force --no-hostonly "$INITRD" "$KVER" ;;
+        lsinitrd)
+            if [ ! "$ID" = "alpine" ]; then
+                dracut --force --no-hostonly "$INITRD" "$KVER"
+            else
+                mkinitfs -k "$KVER" -o "$INITRD" "$KVER"
+                mv -f /boot/initramfs-"$KVER" "$INITRD"
+            fi
+            ;;
     esac
 
     # Only deploy an initramfs that really has all of the firmware.
