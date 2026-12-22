@@ -129,24 +129,15 @@ jobs:
           RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: true
         run: |
-          rclone copyto image/output/ps5-${{ matrix.distro }}.img.xz \
-            "r2:${{ secrets.R2_BUCKET }}/ps5-${{ matrix.distro }}.img.xz"
-
-      - name: Save build metadata
-        run: |
-          mkdir -p meta
-          sha256sum image/output/ps5-${{ matrix.distro }}.img.xz \
-            | sed 's|image/output/||' > meta/${{ matrix.distro }}.sha256
-          echo "${{ steps.version.outputs.kver }}" > meta/kver
-          echo "${{ steps.version.outputs.psha }}" > meta/psha
-          echo "${{ steps.version.outputs.ts }}" > meta/ts
-
-      - name: Upload build metadata
-        uses: actions/upload-artifact@v6
-        with:
-          name: meta-${{ matrix.distro }}
-          path: meta/
-          retention-days: 1
+          FILE="ps5-${{ matrix.distro }}.img.xz"
+          SHA=$(sha256sum "image/output/${FILE}" | awk '{print $1}')
+          rclone copyto "image/output/${FILE}" "r2:${{ secrets.R2_BUCKET }}/${FILE}" \
+            --s3-no-system-metadata \
+            --metadata \
+            --metadata-set "sha256=${SHA}" \
+            --metadata-set "kver=${{ steps.version.outputs.kver }}" \
+            --metadata-set "psha=${{ steps.version.outputs.psha }}" \
+            --metadata-set "ts=${{ steps.version.outputs.ts }}"
 
   release:
     needs: build
@@ -154,16 +145,21 @@ jobs:
     concurrency:
       group: ps5-image-release
       cancel-in-progress: false
-    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' }}
     permissions:
       contents: write
     steps:
-      - name: Download build metadata
-        uses: actions/download-artifact@v6
-        with:
-          pattern: meta-*
-          path: meta
-          merge-multiple: true
+      - name: Fetch R2 metadata
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: true
+        run: |
+          rclone lsjson --metadata --files-only --max-depth 1 \
+            --include "ps5-*.img.xz" "r2:${{ secrets.R2_BUCKET }}/" > r2.json
 
       - name: Prepare release body
         id: body
@@ -171,18 +167,23 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const path = require('path');
 
-            const kver = fs.readFileSync('meta/kver', 'utf8').trim();
-            const psha = fs.readFileSync('meta/psha', 'utf8').trim();
-            const ts   = fs.readFileSync('meta/ts',   'utf8').trim();
-
-            // Collect new checksums from this run
+            const r2 = JSON.parse(fs.readFileSync('r2.json', 'utf8'));
+            const r2Files = new Set(r2.map(o => o.Name));
             const newSums = {};
-            for (const f of fs.readdirSync('meta').filter(f => f.endsWith('.sha256'))) {
-              const distro = f.replace('.sha256', '');
-              newSums[distro] = fs.readFileSync(path.join('meta', f), 'utf8').trim();
+            let latest = null;
+            for (const obj of r2) {
+              const m = obj.Name.match(/^ps5-(.+)\.img\.xz$/);
+              const meta = obj.Metadata || {};
+              if (!m || !meta.sha256) continue;
+              newSums[m[1]] = `${meta.sha256}  ${obj.Name}`;
+              if (meta.ts && (!latest || meta.ts > latest.ts)) latest = meta;
             }
+            if (!latest) {
+              core.info('No R2 objects with sha256 metadata yet; skipping release update');
+              return;
+            }
+            const { kver, psha, ts } = latest;
 
             // All known distros and their display names (order = table order)
             const R2 = 'https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev';
@@ -220,6 +221,7 @@ jobs:
                 }
               }
             } catch (e) {
+              if (e.status !== 404) throw e;
               core.info('No existing release found, starting fresh');
             }
 
@@ -229,14 +231,14 @@ jobs:
               mergedSums[k] = v;
             }
 
-            // Build the table — only include distros that have been built at least once
+            // Build the table — only include distros currently on R2
             const rows = ALL_DISTROS
-              .filter(d => d.key in mergedSums || d.key in newSums)
+              .filter(d => r2Files.has(d.file) && (d.key in mergedSums || d.key in newSums))
               .map(d => `| ${d.label} | [\`${d.file}\`](${R2}/${d.file}) |`);
 
             // Combine all checksum lines
             const allSumLines = ALL_DISTROS
-              .filter(d => mergedSums[d.key])
+              .filter(d => r2Files.has(d.file) && mergedSums[d.key])
               .map(d => mergedSums[d.key])
               .join('\n');
 
@@ -260,6 +262,7 @@ jobs:
             core.setOutput('text', body);
 
       - name: Move latest tag to current commit
+        if: steps.body.outputs.text != ''
         uses: actions/github-script@v8
         with:
           script: |
@@ -276,6 +279,7 @@ jobs:
             }
 
       - name: Create or update release
+        if: steps.body.outputs.text != ''
         uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -285,6 +289,7 @@ jobs:
           make_latest: true
 
       - name: Refresh release publish date
+        if: steps.body.outputs.text != ''
         uses: actions/github-script@v8
         with:
           script: |
