@@ -18,7 +18,7 @@ usage() {
     echo "Usage: $0 [--distro <distro>] [--kernel <path>] [--img-size <MB>] [--boot-part-size <MB>] [--clean]"
     echo ""
     echo "Options:"
-    echo "  --distro           Distribution to build: ubuntu2604, arch, cachyos, fedora, proxmox, debian, bazzite, bazzite-deck, batocera, all (default: ubuntu2604)"
+    echo "  --distro           Distribution to build: ubuntu2604, arch, cachyos, fedora, proxmox, debian, bazzite, bazzite-deck, batocera, alpine, all (default: ubuntu2604)"
     echo "  --kernel           Path to kernel source directory (default: auto-clone to work/linux/)"
     echo "  --img-size         Disk image size in MB (default: 12000, 32000 for --distro all)"
     echo "  --boot-part-size   Boot partition size in MB (default: 500)"
@@ -311,7 +311,7 @@ else
             -f "$SCRIPT_DIR/docker/kernel-builder/Dockerfile" "$SCRIPT_DIR"
 
     run_stage "Compile kernel" \
-        docker run --rm --platform "$KERNEL_BUILDER_PLATFORM" --name "$DOCKER_NAME" \
+        docker run --privileged --rm --platform "$KERNEL_BUILDER_PLATFORM" --name "$DOCKER_NAME" \
             -v "$KERNEL_SRC":/src \
             -v "$KERNEL_OUT":/out \
             -v "$CCACHE_DIR":/ccache \
@@ -322,7 +322,7 @@ else
 
     case "$FORMAT" in deb|all)
         run_stage "Package kernel (.deb)" \
-            docker run --rm --platform "$KERNEL_BUILDER_PLATFORM" --name "$DOCKER_NAME" \
+            docker run --privileged --rm --platform "$KERNEL_BUILDER_PLATFORM" --name "$DOCKER_NAME" \
                 -v "$KERNEL_SRC":/src \
                 -v "$KERNEL_OUT":/out \
                 -v "$CCACHE_DIR":/ccache \
@@ -345,7 +345,7 @@ else
             docker build -t ps5-kernel-packager-rpm \
                 -f "$SCRIPT_DIR/docker/kernel-builder-rpm/Dockerfile" "$SCRIPT_DIR"
         run_stage "Package kernel (.rpm)" \
-            docker run --rm --name "$DOCKER_NAME" \
+            docker run --privileged --rm --name "$DOCKER_NAME" \
                 -v "$KERNEL_OUT":/out \
                 ps5-kernel-packager-rpm
     esac
@@ -406,7 +406,7 @@ if [ "$DISTRO" = "all" ]; then
     done
     DOCKER_ARGS+=("$BUILDER_IMAGE")
 
-    run_stage "Build multi-distro image (${IMG_SIZE}MB)" "${DOCKER_ARGS[@]}"
+    run_stage "Build multi-distro image (${IMG_SIZE}MB, boot partition ${BOOT_PART_SIZE}MB)" "${DOCKER_ARGS[@]}"
 
     IMG_PATH="$OUTPUT_DIR/ps5-multi.img"
 else

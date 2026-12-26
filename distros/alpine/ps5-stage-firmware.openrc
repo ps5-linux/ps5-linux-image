@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+description="Stage PS5 NXP IW620 wifi firmware from the EFI partition"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Staging PS5 NXP IW620 wifi firmware..."
+    /usr/local/sbin/ps5-stage-firmware
+    eend $?
+}

@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+
+description="Stage PS5 Pro (Viola) GPU firmware from the EFI partition"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Staging PS5 Pro (Viola) firmware..."
+    /usr/local/sbin/ps5-stage-gpu-firmware
+    eend $?
+}
