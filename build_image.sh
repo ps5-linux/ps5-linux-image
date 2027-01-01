@@ -10,7 +10,7 @@ CLEAN=false
 IMG_SIZE=12000
 BOOT_PART_SIZE=500
 KERNEL_ONLY=false
-PATCHES_REF="kernel-7.3.8-b82746e"
+PATCHES_REF="kernel-7.3.8-338ab55"
 
 MULTI_DISTROS="ubuntu2604 arch cachyos"
 
