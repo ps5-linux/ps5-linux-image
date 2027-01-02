@@ -1,0 +1,16 @@
+#!/bin/sh
+# Grows the root partition and filesystem to fill the disk.
+# Runs once on first boot, then disables itself.
+set -e
+
+ROOT_DEV=$(findmnt -no SOURCE /)
+DISK=$(lsblk -ndo PKNAME "$ROOT_DEV")
+PART_NUM=$(cat /sys/class/block/$(basename "$ROOT_DEV")/partition)
+
+growpart "/dev/$DISK" "$PART_NUM" || true
+# partprobe isn't used here as the FS is already mounted,
+# and openrc doesn't have any runlevels before the FS are mounted.
+# Running in boot and sysinit give the same "Resource busy" error.
+resize2fs "$ROOT_DEV" || true
+
+rc-update del grow-rootfs default

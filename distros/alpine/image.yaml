@@ -1,0 +1,156 @@
+image:
+  name: ps5-alpine
+  distribution: alpine
+  release: "3.25"
+  description: Alpine Linux
+  architecture: x86_64
+
+source:
+  downloader: alpinelinux-http
+  url: https://dl-cdn.alpinelinux.org/alpine
+  skip_verification: true
+
+packages:
+  manager: apk
+  update: true
+  cleanup: true
+
+  repositories:
+  - name: repositories
+    url: |-
+      https://dl-cdn.alpinelinux.org/alpine/v3.25/main
+      https://dl-cdn.alpinelinux.org/alpine/v3.25/community
+
+  sets:
+  - packages:
+    # Display / GPU
+    - mesa-gbm
+    - mesa-egl
+    - mesa-gl
+    - mesa-dri-gallium
+    - mesa-va-gallium
+    - mesa-vulkan-ati
+    - libinput
+    - xkeyboard-config
+
+    # Networking
+    - networkmanager
+    - networkmanager-wifi
+    - networkmanager-tui
+    - networkmanager-cli
+    - wpa_supplicant
+    - linux-firmware
+    - linux-firmware-amdgpu
+    - xf86-video-amdgpu
+
+    # System
+    - openrc
+    - openssh
+    - sudo
+    - shadow
+    - nano
+    - bash
+    - coreutils
+    - util-linux
+    - e2fsprogs
+    - e2fsprogs-extra
+    - cloud-utils-growpart
+    - mkinitfs
+    - kmod
+    - kexec-tools
+    - syslog-ng
+    - udev
+    # Needed for lsinitrd to be able to setup PS5 Pro GPU Firmware
+    - dracut-core
+    # Replacement for partprobe
+    - partx
+
+    action: install
+
+files:
+- path: /etc/hostname
+  generator: hostname
+
+- path: /etc/hosts
+  generator: hosts
+
+- path: /etc/kernel/postinst.d/zz-update-boot
+  generator: copy
+  source: /tmp/build-staging/zz-update-boot
+  mode: "0755"
+
+- path: /etc/fstab
+  generator: copy
+  source: /tmp/build-staging/fstab
+
+- path: /usr/local/sbin/grow-rootfs
+  generator: copy
+  source: /tmp/build-staging/grow-rootfs
+  mode: "0755"
+
+- path: /etc/init.d/grow-rootfs
+  generator: copy
+  source: /tmp/build-staging/grow-rootfs.openrc
+  mode: "0755"
+
+- path: /etc/init.d/ps5-stage-gpu-firmware
+  generator: copy
+  source: /tmp/build-staging/ps5-stage-gpu-firmware.openrc
+  mode: "0755"
+
+- path: /etc/init.d/ps5-stage-firmware
+  generator: copy
+  source: /tmp/build-staging/ps5-stage-firmware.openrc
+  mode: "0755"
+
+actions:
+- trigger: post-unpack
+  action: |-
+    #!/bin/sh
+    set -eux
+    # Retry up to 10 times on transient network errors
+    echo "retries = 10" >> /etc/apk/apk.conf 2>/dev/null || true
+    # dbus post-install chokes on an empty machine-id
+    rm -f /etc/machine-id
+
+
+- trigger: post-packages
+  action: |-
+    #!/bin/sh
+    set -eux
+
+    # SSH
+    sed -i 's/^#*PermitRootLogin.*/PermitRootLogin no/'               /etc/ssh/sshd_config
+    sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+    rc-update add syslog-ng default
+    rc-update add udev sysinit
+    rc-update add udev-trigger sysinit
+    rc-update add udev-settle sysinit
+    rc-update add sshd default
+    rc-update add dbus default
+    rc-update add networkmanager default
+
+- trigger: post-files
+  action: |-
+    #!/bin/sh
+    set -eux
+    rc-update add grow-rootfs default
+    rc-update add ps5-stage-gpu-firmware default
+    # Stage the wifi firmware before the default runlevel when networking starts
+    rc-update add ps5-stage-firmware sysinit
+
+    # Create default user (ps5/ps5) in groups needed for Wayland/input
+    addgroup ps5
+    adduser -D -s /bin/bash -G ps5 ps5
+    echo "ps5:ps5" | chpasswd
+    addgroup ps5 wheel
+    addgroup ps5 video
+    addgroup ps5 input
+    echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
+
+    chown -R ps5:ps5 /home/ps5
+
+    mkdir -p /boot/efi
+
+mappings:
+  architecture_map: alpinelinux
